@@ -8,6 +8,8 @@
     <script src="https://cdn.tailwindcss.com"></script>
     <!-- Chart.js -->
     <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+    <!-- Chart.js Datalabels Plugin -->
+    <script src="https://cdn.jsdelivr.net/npm/chartjs-plugin-datalabels@2.0.0"></script>
     <!-- PapaParse -->
     <script src="https://cdnjs.cloudflare.com/ajax/libs/PapaParse/5.4.1/papaparse.min.js"></script>
     <!-- jQuery & Select2 -->
@@ -116,7 +118,6 @@
         <h2 class="text-xl font-bold text-slate-100 mb-6 border-b border-slate-700 pb-2" id="infoUnitTerpilih">Seluruh Unit Kerja</h2>
         
         <div class="grid grid-cols-1 md:grid-cols-3 gap-6 items-center">
-            
             <!-- Info Anggaran & Realisasi -->
             <div class="col-span-1 border-b md:border-b-0 md:border-r border-slate-700 pb-4 md:pb-0 pr-0 md:pr-4 flex flex-col gap-4">
                 <div>
@@ -154,21 +155,24 @@
                     </div>
                 </div>
             </div>
-
         </div>
     </div>
 
-    <!-- Grid: Bar Bulanan & Pie Akun -->
-    <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-6">
-        <div class="bg-white p-6 rounded-lg shadow-sm">
-            <h2 class="text-lg font-bold mb-1">Realisasi Belanja Per Bulan</h2>
-            <p class="text-xs text-gray-500 mb-4">Garis Biru = Anggaran (Flat), Batang = Realisasi/Bulan, Garis Oranye = Akumulasi Realisasi</p>
-            <div class="h-80"><canvas id="barLineChart"></canvas></div>
-        </div>
-        <div class="bg-white p-6 rounded-lg shadow-sm flex flex-col">
-            <h2 class="text-lg font-bold mb-1">Komposisi Belanja Per Jenis Akun</h2>
-            <p class="text-xs text-gray-500 mb-4">Dikelompokkan berdasarkan 2 digit awal rkat_akun_belanja</p>
-            <div class="h-80 relative w-full flex justify-center"><canvas id="pieAkun"></canvas></div>
+    <!-- Tren Belanja -->
+    <div class="bg-white p-6 rounded-lg shadow-sm mb-6">
+        <h2 class="text-lg font-bold mb-1">Realisasi Belanja Per Bulan</h2>
+        <p class="text-xs text-gray-500 mb-4">Garis Biru = Anggaran (Flat), Batang = Realisasi/Bulan, Garis Oranye = Akumulasi Realisasi</p>
+        <div class="h-80"><canvas id="barLineChart"></canvas></div>
+    </div>
+
+    <!-- Komposisi Belanja Per Akun (Span 2) -->
+    <div class="bg-white p-6 rounded-lg shadow-sm mb-6">
+        <h2 class="text-lg font-bold mb-1">Komposisi Belanja Per Jenis Akun</h2>
+        <p class="text-xs text-gray-500 mb-4">Perbandingan Anggaran vs Realisasi & Proporsi Realisasi</p>
+        
+        <div class="grid grid-cols-1 md:grid-cols-2 gap-8 items-center">
+            <div class="w-full space-y-4" id="akunList"></div>
+            <div class="relative w-full flex justify-center h-80"><canvas id="pieAkun"></canvas></div>
         </div>
     </div>
 
@@ -180,13 +184,16 @@
         </div>
         <div class="bg-white p-6 rounded-lg shadow-sm flex flex-col">
             <h2 class="text-lg font-bold mb-4">Realisasi Per Tujuan</h2>
-            <div class="flex-1 overflow-y-auto pr-2 space-y-4" id="tujuanList"></div>
+            <div class="flex-1 space-y-6" id="tujuanList"></div>
         </div>
     </div>
 
 </div>
 
 <script>
+    // Register ChartJS DataLabels plugin
+    Chart.register(ChartDataLabels);
+
     // ===== KONFIGURASI SHEET =====
     const SHEET_ID = '17muajJg6T-tvZSruqNv2RIo8roiJ4aIewE6AERQ0a0M';
     const URL_ANGGARAN  = `https://docs.google.com/spreadsheets/d/${SHEET_ID}/export?format=csv&gid=1671228231`;
@@ -198,11 +205,12 @@
 
     let rawAnggaran = [], rawRealisasi = [];
     let realisasiMap = {};
-
     let selectedQuarters = []; // Multi-select quarters: [1, 2, 3, 4]
 
     const BULAN_LABEL = ['Jan','Feb','Mar','Apr','Mei','Jun','Jul','Agu','Sep','Okt','Nov','Des'];
     const formatRp = (n) => 'Rp ' + Math.round(n||0).toLocaleString('id-ID');
+    const formatRpMiliar = (n) => (n/1e9).toFixed(2) + ' M';
+    
     const toNum = (v) => {
         if(!v) return 0;
         const s = v.toString().trim();
@@ -214,7 +222,6 @@
 
     // ===== LOAD DATA =====
     document.addEventListener("DOMContentLoaded", () => {
-        // Inisialisasi Select2
         $('#filterUnit').select2({ placeholder: "Pilih Unit Kerja" });
 
         const elStatus = document.getElementById('loadingStatus');
@@ -243,7 +250,6 @@
 
     // ===== INIT DATA & FILTERS =====
     function initData() {
-        // Bangun realisasiMap
         realisasiMap = {};
         for(let i=1; i<rawRealisasi.length; i++) {
             const row = rawRealisasi[i];
@@ -257,12 +263,6 @@
             });
         }
 
-        // Debug info
-        document.getElementById('debugContent').innerHTML =
-            '<b>Anggaran Headers:</b> ' + (rawAnggaran[0]||[]).map((h,i)=>`[${i}]${h.trim()}`).join(' | ') +
-            '<br><b>Realisasi Headers:</b> ' + (rawRealisasi[0]||[]).map((h,i)=>`[${i}]${h.trim()}`).join(' | ');
-
-        // Populate filters
         const tahunSet = new Set(), unitSet = new Set(), sumberSet = new Set();
         for(let i=1; i<rawAnggaran.length; i++) {
             const r = rawAnggaran[i];
@@ -271,7 +271,6 @@
             const s = (r[A.SUMBER_DANA]||'').trim(); if(s) sumberSet.add(s);
         }
         
-        // Populate Tahun (Default 2026 jika ada)
         const elT = document.getElementById('filterTahun');
         elT.innerHTML = '<option value="ALL">Semua</option>';
         let has2026 = false;
@@ -279,14 +278,12 @@
             elT.innerHTML += `<option value="${t}">${t}</option>`; 
             if(t === '2026') has2026 = true;
         });
-        if(has2026) elT.value = '2026'; // Set default ke 2026
+        if(has2026) elT.value = '2026';
 
-        // Populate Unit
         const elU = document.getElementById('filterUnit');
         elU.innerHTML = '<option value="ALL">Semua Unit Kerja</option>';
         Array.from(unitSet).sort().forEach(u => { elU.innerHTML += `<option value="${u}">${u}</option>`; });
 
-        // Populate Sumber Dana
         const elS = document.getElementById('filterSumberDana');
         elS.innerHTML = '<option value="ALL">Semua</option>';
         Array.from(sumberSet).sort().forEach(s => { elS.innerHTML += `<option value="${s}">${s}</option>`; });
@@ -294,14 +291,12 @@
         processData();
     }
 
-    // ===== FILTER LOGIC =====
     function toggleQuarter(q) {
-        document.getElementById('filterBulan').value = 'ALL'; // Reset bulan dropdown
+        document.getElementById('filterBulan').value = 'ALL'; 
         const idx = selectedQuarters.indexOf(q);
         if(idx > -1) selectedQuarters.splice(idx, 1);
         else selectedQuarters.push(q);
         
-        // Update UI Button
         for(let i=1; i<=4; i++) {
             const btn = document.getElementById('btnQ'+i);
             if(selectedQuarters.includes(i)) btn.classList.add('active');
@@ -326,9 +321,8 @@
         processData();
     }
 
-    // Cek apakah bulan masuk dalam kuartal terpilih
     function isMonthInSelectedQuarters(m) {
-        if(selectedQuarters.length === 0) return true; // Jika tidak ada Q yg dipilih, abaikan filter Q
+        if(selectedQuarters.length === 0) return true;
         let inQ = false;
         if(selectedQuarters.includes(1) && m>=1 && m<=3) inQ = true;
         if(selectedQuarters.includes(2) && m>=4 && m<=6) inQ = true;
@@ -346,12 +340,23 @@
 
         let totalAnggaran = 0, totalRealisasi = 0;
         let trenRealisasi = Array(12).fill(0);
+        
+        // Maps untuk grafik (menyimpan objek {anggaran, realisasi})
         let akunMap = {}, sumberMap = {}, tujuanMap = {};
+        
+        // Initialize lbl lookup
+        const lblAkun = {
+            '51': '51 - Belanja Pegawai',
+            '52': '52 - Belanja Barang/Jasa',
+            '53': '53 - Belanja perbaikan dan perawatan',
+            '54': '54 - Belanja perjalanan',
+            '55': '55 - Belanja modal',
+            '56': '56 - Belanja antar unit'
+        };
 
         for(let i=1; i<rawAnggaran.length; i++) {
             const row = rawAnggaran[i];
 
-            // Filter Anggaran
             if(fTahun !== 'ALL' && (row[A.TAHUN]||'').trim() !== fTahun) continue;
             if(fUnit !== 'ALL' && (row[A.UNIT]||'').trim() !== fUnit) continue;
             if(fSumber !== 'ALL' && (row[A.SUMBER_DANA]||'').trim() !== fSumber) continue;
@@ -359,19 +364,28 @@
             const anggaran = toNum(row[A.JUMLAH]);
             totalAnggaran += anggaran;
 
+            // Group Anggaran
+            const d2 = (row[A.AKUN]||'').trim().substring(0,2);
+            const akLabel = lblAkun[d2] || (d2 ? d2+' - Lainnya' : 'Tanpa Kode');
+            if(!akunMap[akLabel]) akunMap[akLabel] = { anggaran: 0, realisasi: 0 };
+            akunMap[akLabel].anggaran += anggaran;
+
+            const sd = (row[A.SUMBER_DANA]||'Lainnya').trim();
+            if(!sumberMap[sd]) sumberMap[sd] = { anggaran: 0, realisasi: 0 };
+            sumberMap[sd].anggaran += anggaran;
+
+            const tj = (row[A.TUJUAN]||'Tidak Terdefinisi').trim();
+            if(!tujuanMap[tj]) tujuanMap[tj] = { anggaran: 0, realisasi: 0 };
+            tujuanMap[tj].anggaran += anggaran;
+
             // JOIN & Proses Realisasi
             const rkatId = (row[A.RKAT_ID]||'').trim();
             let realBaris = 0;
             const entries = realisasiMap[rkatId] || [];
 
             entries.forEach(re => {
-                // Filter Tahun Realisasi harus cocok dengan filter tahun utama
                 if(fTahun !== 'ALL' && re.tahun !== fTahun) return;
-                
-                // Filter Bulan dari dropdown spesifik
                 if(fBulan !== 'ALL' && re.bulan !== parseInt(fBulan)) return;
-                
-                // Filter Multi-Quarter
                 if(!isMonthInSelectedQuarters(re.bulan)) return;
 
                 realBaris += re.jumlah;
@@ -380,40 +394,18 @@
             
             totalRealisasi += realBaris;
 
-            // Akumulasi Pie Akun (urutan 51-56)
+            // Group Realisasi
             if(realBaris > 0) {
-                const d2 = (row[A.AKUN]||'').trim().substring(0,2);
-                const lbl = {
-                    '51': '51 - Belanja Pegawai',
-                    '52': '52 - Belanja Barang/Jasa',
-                    '53': '53 - Belanja perbaikan dan perawatan',
-                    '54': '54 - Belanja perjalanan',
-                    '55': '55 - Belanja modal',
-                    '56': '56 - Belanja Hibah'
-                };
-                const akLabel = lbl[d2] || (d2 ? d2+' - Lainnya' : 'Tanpa Kode');
-                akunMap[akLabel] = (akunMap[akLabel]||0) + realBaris;
-            }
-
-            // Akumulasi Pie Sumber Dana
-            if(realBaris > 0) {
-                const sd = (row[A.SUMBER_DANA]||'Lainnya').trim();
-                sumberMap[sd] = (sumberMap[sd]||0) + realBaris;
-            }
-
-            // Akumulasi Tujuan
-            if(realBaris > 0) {
-                const tj = (row[A.TUJUAN]||'Tidak Terdefinisi').trim();
-                tujuanMap[tj] = (tujuanMap[tj]||0) + realBaris;
+                akunMap[akLabel].realisasi += realBaris;
+                sumberMap[sd].realisasi += realBaris;
+                tujuanMap[tj].realisasi += realBaris;
             }
         }
 
-        // Metrik
         const sisa = totalAnggaran - totalRealisasi;
         const persen = totalAnggaran > 0 ? (totalRealisasi / totalAnggaran * 100) : 0;
 
         // --- UPDATE DOM UI ---
-        // Unit Name
         const unitName = fUnit === 'ALL' ? '🏢 Seluruh Unit Kerja' : '🏢 ' + fUnit;
         document.getElementById('infoUnitTerpilih').innerText = unitName;
         
@@ -435,9 +427,9 @@
         // Render Charts
         renderDonutUtama(persen);
         renderBarLineChart(trenRealisasi, totalAnggaran);
-        renderPieAkunChart(akunMap, totalRealisasi);
+        renderAkunCharts(akunMap);
         renderPieSumberDanaChart(sumberMap, totalRealisasi);
-        renderTujuanList(tujuanMap, totalRealisasi);
+        renderTujuanList(tujuanMap);
 
         document.getElementById('loadingOverlay').style.display = 'none';
         document.getElementById('mainApp').classList.remove('opacity-0');
@@ -449,7 +441,7 @@
         chartDonutUtama = new Chart(document.getElementById('donutSerapanUtama'), {
             type: 'doughnut',
             data: { datasets: [{ data: [pB, Math.max(100-pB, 0)], backgroundColor: ['#f43f5e', '#334155'], borderWidth: 0 }] },
-            options: { cutout: '80%', plugins: { tooltip: {enabled: false} } }
+            options: { cutout: '80%', plugins: { tooltip: {enabled: false}, datalabels: {display: false} } }
         });
     }
 
@@ -458,7 +450,6 @@
         
         let akumulasi = 0;
         const dataAkumulasi = trenRealisasi.map(v => akumulasi += v);
-        // Garis flat total anggaran
         const dataAnggaranFlat = Array(12).fill(totalAnggaran);
 
         chartBarLine = new Chart(document.getElementById('barLineChart'), {
@@ -484,101 +475,163 @@
                 responsive: true, maintainAspectRatio: false,
                 interaction: { mode: 'index', intersect: false },
                 plugins: {
+                    datalabels: { display: false },
                     tooltip: {
                         callbacks: {
                             label: function(ctx) {
                                 let val = ctx.raw;
-                                return ctx.dataset.label + ': ' + formatRp(val);
+                                let pct = totalAnggaran > 0 ? (val / totalAnggaran * 100).toFixed(1) : 0;
+                                return `${ctx.dataset.label}: ${formatRp(val)} (${pct}% dari Anggaran)`;
                             }
                         }
                     }
                 },
                 scales: {
-                    y: { type: 'linear', position: 'left', beginAtZero: true, ticks: { callback: v => 'Rp ' + (v/1e6).toFixed(0) + 'jt' } }
+                    y: { 
+                        type: 'linear', position: 'left', beginAtZero: true, 
+                        // Miliar format
+                        ticks: { callback: v => (v/1e9).toFixed(1) + ' M' } 
+                    }
                 }
             }
         });
     }
 
-    // Pie chart helper for tooltips
-    const pieTooltipOpts = {
-        callbacks: {
-            label: function(ctx) {
-                const total = ctx.chart._customTotalRealisasi;
-                const pct = total > 0 ? (ctx.raw / total * 100).toFixed(1) : 0;
-                return `${ctx.label}: ${formatRp(ctx.raw)} (${pct}%)`;
-            }
-        }
-    };
-
-    function renderPieAkunChart(akunMap, totalRealisasi) {
+    function renderAkunCharts(akunMap) {
         if(chartPieAkun) chartPieAkun.destroy();
-        if(!Object.keys(akunMap).length) return;
         
-        // Sorting khusus untuk 51-56
+        // Sorting 51-56
         const sortedEntries = Object.entries(akunMap).sort((a,b) => a[0].localeCompare(b[0]));
-        
+        const labels = sortedEntries.map(i=>i[0]);
+        const dataRealisasi = sortedEntries.map(i=>i[1].realisasi);
         const colors = ['#3b82f6','#ef4444','#f59e0b','#10b981','#8b5cf6','#ec4899','#64748b'];
+
+        // 1. LIST AKUN KOMPARASI
+        const el = document.getElementById('akunList');
+        el.innerHTML = '';
+        sortedEntries.forEach((item, index) => {
+            const [ak, val] = item;
+            if(val.anggaran <= 0 && val.realisasi <= 0) return;
+            const persen = val.anggaran > 0 ? (val.realisasi / val.anggaran * 100) : 0;
+            const barColor = colors[index % colors.length];
+            
+            el.innerHTML += `
+            <div class="mb-4">
+                <div class="flex justify-between items-start text-sm mb-2 gap-4">
+                    <span class="font-semibold text-gray-700 whitespace-normal flex-1" title="${ak}">${ak}</span>
+                    <div class="text-right whitespace-nowrap">
+                        <span class="text-xs text-white font-bold px-1.5 py-0.5 rounded" style="background-color: ${barColor}">${persen.toFixed(1)}%</span>
+                    </div>
+                </div>
+                <div class="grid grid-cols-2 gap-2 text-xs mb-1.5">
+                    <div>
+                        <span class="text-gray-500 block uppercase" style="font-size: 10px;">Anggaran</span>
+                        <span class="font-bold text-gray-800">${formatRp(val.anggaran)}</span>
+                    </div>
+                    <div class="text-right">
+                        <span class="text-gray-500 block uppercase" style="font-size: 10px;">Realisasi</span>
+                        <span class="font-bold text-gray-800">${formatRp(val.realisasi)}</span>
+                    </div>
+                </div>
+                <div class="w-full bg-gray-200 rounded-full h-2">
+                    <div class="h-2 rounded-full" style="width:${Math.min(persen,100)}%; background-color: ${barColor}"></div>
+                </div>
+            </div>`;
+        });
+
+        // 2. PIE CHART REALISASI
+        let totalReal = dataRealisasi.reduce((a,b)=>a+b, 0);
         chartPieAkun = new Chart(document.getElementById('pieAkun'), {
             type: 'pie',
-            data: { 
-                labels: sortedEntries.map(i=>i[0]), 
-                datasets: [{ data: sortedEntries.map(i=>i[1]), backgroundColor: colors, borderWidth: 1 }] 
-            },
+            data: { labels: labels, datasets: [{ data: dataRealisasi, backgroundColor: colors, borderWidth: 1 }] },
             options: { 
                 responsive: true, maintainAspectRatio: false, 
                 plugins: { 
-                    legend: { position: 'right', labels: { boxWidth: 12, font: {size: 11} } },
-                    tooltip: pieTooltipOpts
+                    legend: { display: false },
+                    datalabels: {
+                        color: '#fff',
+                        font: { weight: 'bold', size: 10 },
+                        formatter: (val) => {
+                            if(val === 0) return '';
+                            let pct = totalReal > 0 ? (val / totalReal * 100).toFixed(0) : 0;
+                            if (pct < 3) return ''; // Hide label if too small
+                            return `${(val/1e9).toFixed(1)} M\n(${pct}%)`;
+                        },
+                        textAlign: 'center'
+                    },
+                    tooltip: { callbacks: { label: (ctx) => `${ctx.label}: ${formatRp(ctx.raw)}` } }
                 } 
             }
         });
-        chartPieAkun._customTotalRealisasi = totalRealisasi;
     }
 
     function renderPieSumberDanaChart(sumberMap, totalRealisasi) {
         if(chartPieSumberDana) chartPieSumberDana.destroy();
-        if(!Object.keys(sumberMap).length) return;
         
-        const sorted = Object.entries(sumberMap).sort((a,b) => b[1] - a[1]);
+        // Hanya visualisasikan Realisasi > 0 (atau jika ingin lihat semua sumber dana, sort by realisasi)
+        const sorted = Object.entries(sumberMap).filter(i=>i[1].realisasi > 0).sort((a,b) => b[1].realisasi - a[1].realisasi);
+        if(!sorted.length) return;
+
         const colors = ['#10b981','#3b82f6','#f59e0b','#ef4444','#8b5cf6','#64748b'];
         
         chartPieSumberDana = new Chart(document.getElementById('pieSumberDana'), {
             type: 'pie',
             data: { 
                 labels: sorted.map(i=>i[0]), 
-                datasets: [{ data: sorted.map(i=>i[1]), backgroundColor: colors, borderWidth: 1 }] 
+                datasets: [{ data: sorted.map(i=>i[1].realisasi), backgroundColor: colors, borderWidth: 1 }] 
             },
             options: { 
                 responsive: true, maintainAspectRatio: false, 
                 plugins: { 
                     legend: { position: 'right', labels: { boxWidth: 12, font: {size: 11} } },
-                    tooltip: pieTooltipOpts
+                    datalabels: {
+                        color: '#fff',
+                        font: { weight: 'bold', size: 10 },
+                        formatter: (val) => {
+                            if(val === 0) return '';
+                            let pct = totalRealisasi > 0 ? (val / totalRealisasi * 100).toFixed(0) : 0;
+                            if (pct < 5) return ''; 
+                            return `${(val/1e9).toFixed(1)} M\n(${pct}%)`;
+                        },
+                        textAlign: 'center'
+                    },
+                    tooltip: { callbacks: { label: (ctx) => `${ctx.label}: ${formatRp(ctx.raw)}` } }
                 } 
             }
         });
-        chartPieSumberDana._customTotalRealisasi = totalRealisasi;
     }
 
-    function renderTujuanList(tujuanMap, total) {
-        const sorted = Object.entries(tujuanMap).sort((a,b) => b[1]-a[1]);
+    function renderTujuanList(tujuanMap) {
+        // Sort by Total Anggaran
+        const sorted = Object.entries(tujuanMap).sort((a,b) => b[1].anggaran - a[1].anggaran);
         const el = document.getElementById('tujuanList');
         el.innerHTML = '';
+        
         sorted.forEach(item => {
             const [tj, val] = item;
-            if(val <= 0) return;
-            const persen = total > 0 ? (val/total*100) : 0;
+            if(val.anggaran <= 0 && val.realisasi <= 0) return;
+            const persen = val.anggaran > 0 ? (val.realisasi / val.anggaran * 100) : 0;
+            
             el.innerHTML += `
             <div class="mb-4">
-                <div class="flex justify-between items-start text-sm mb-1 gap-4">
+                <div class="flex justify-between items-start text-sm mb-2 gap-4">
                     <span class="font-semibold text-gray-700 whitespace-normal flex-1" title="${tj}">${tj}</span>
-                    <div class="text-right">
-                        <span class="font-bold block">${formatRp(val)}</span>
-                        <span class="text-xs text-blue-600 font-bold bg-blue-100 px-1.5 rounded">${persen.toFixed(1)}%</span>
+                    <div class="text-right whitespace-nowrap">
+                        <span class="text-xs text-blue-600 font-bold bg-blue-100 px-1.5 py-0.5 rounded">${persen.toFixed(1)}%</span>
                     </div>
                 </div>
-                <div class="w-full bg-gray-200 rounded-full h-1.5 mt-1.5">
-                    <div class="bg-blue-600 h-1.5 rounded-full" style="width:${Math.min(persen,100)}%"></div>
+                <div class="grid grid-cols-2 gap-2 text-xs mb-1.5">
+                    <div>
+                        <span class="text-gray-500 block uppercase" style="font-size: 10px;">Anggaran</span>
+                        <span class="font-bold text-gray-800">${formatRp(val.anggaran)}</span>
+                    </div>
+                    <div class="text-right">
+                        <span class="text-gray-500 block uppercase" style="font-size: 10px;">Realisasi</span>
+                        <span class="font-bold text-gray-800">${formatRp(val.realisasi)}</span>
+                    </div>
+                </div>
+                <div class="w-full bg-gray-200 rounded-full h-2">
+                    <div class="bg-blue-600 h-2 rounded-full" style="width:${Math.min(persen,100)}%"></div>
                 </div>
             </div>`;
         });
