@@ -182,8 +182,10 @@
     <!-- Grid: Sumber Dana & Tujuan -->
     <div class="grid grid-cols-1 lg:grid-cols-2 gap-6 mb-6">
         <div class="bg-white p-6 rounded-lg shadow-sm">
-            <h2 class="text-lg font-bold mb-4">Realisasi Per Sumber Dana</h2>
-            <div class="h-80 relative w-full flex justify-center"><canvas id="pieSumberDana"></canvas></div>
+            <h2 class="text-lg font-bold mb-1">Realisasi Per Sumber Dana</h2>
+            <p class="text-xs text-gray-500 mb-4">Proporsi & Perbandingan Anggaran vs Realisasi</p>
+            <div class="h-64 relative w-full flex justify-center mb-6"><canvas id="pieSumberDana"></canvas></div>
+            <div class="space-y-4" id="sumberDanaList"></div>
         </div>
         <div class="bg-white p-6 rounded-lg shadow-sm flex flex-col">
             <h2 class="text-lg font-bold mb-4">Realisasi Per Tujuan</h2>
@@ -631,21 +633,63 @@
     function renderPieSumberDanaChart(sumberMap, totalRealisasi) {
         if(chartPieSumberDana) chartPieSumberDana.destroy();
         
-        const sorted = Object.entries(sumberMap).filter(i=>i[1].realisasi > 0).sort((a,b) => b[1].realisasi - a[1].realisasi);
-        if(!sorted.length) return;
+        // Semua sumber dana (termasuk yg tidak ada realisasi) untuk list bar
+        const allSorted = Object.entries(sumberMap)
+            .filter(i => i[1].anggaran > 0 || i[1].realisasi > 0)
+            .sort((a,b) => b[1].anggaran - a[1].anggaran);
+        
+        // Hanya yg ada realisasi untuk pie
+        const pieSorted = allSorted.filter(i => i[1].realisasi > 0);
+        if(!pieSorted.length && !allSorted.length) return;
 
         const colors = ['#10b981','#3b82f6','#f59e0b','#ef4444','#8b5cf6','#64748b'];
-        
+
+        // --- RENDER LIST BAR ---
+        const elList = document.getElementById('sumberDanaList');
+        elList.innerHTML = '';
+        allSorted.forEach((item, index) => {
+            const [sd, val] = item;
+            const persen = val.anggaran > 0 ? (val.realisasi / val.anggaran * 100) : 0;
+            const barColor = colors[index % colors.length];
+            elList.innerHTML += `
+            <div class="mb-3">
+                <div class="flex justify-between items-center text-sm mb-1.5 gap-4">
+                    <span class="font-semibold text-gray-700 flex-1 truncate" title="${sd}">
+                        <span class="inline-block w-2.5 h-2.5 rounded-full mr-1.5 flex-shrink-0" style="background-color:${barColor}; display:inline-block;"></span>${sd}
+                    </span>
+                    <span class="text-xs text-white font-bold px-1.5 py-0.5 rounded whitespace-nowrap" style="background-color:${barColor}">${persen.toFixed(1)}%</span>
+                </div>
+                <div class="grid grid-cols-2 gap-2 text-xs mb-1.5">
+                    <div>
+                        <span class="text-gray-500 block uppercase" style="font-size:10px;">Anggaran</span>
+                        <span class="font-bold text-gray-800">${formatRp(val.anggaran)}</span>
+                    </div>
+                    <div class="text-right">
+                        <span class="text-gray-500 block uppercase" style="font-size:10px;">Realisasi</span>
+                        <span class="font-bold text-gray-800">${formatRp(val.realisasi)}</span>
+                    </div>
+                </div>
+                <div class="w-full bg-gray-200 rounded-full h-2">
+                    <div class="h-2 rounded-full" style="width:${Math.min(persen,100)}%; background-color:${barColor}"></div>
+                </div>
+            </div>`;
+        });
+
+        // --- RENDER PIE ---
+        if(!pieSorted.length) return;
+        // Selaraskan warna pie dengan index dari allSorted
+        const pieColors = pieSorted.map(item => colors[allSorted.findIndex(i => i[0] === item[0]) % colors.length]);
+
         chartPieSumberDana = new Chart(document.getElementById('pieSumberDana'), {
             type: 'pie',
             data: { 
-                labels: sorted.map(i=>i[0]), 
-                datasets: [{ data: sorted.map(i=>i[1].realisasi), backgroundColor: colors, borderWidth: 1 }] 
+                labels: pieSorted.map(i=>i[0]), 
+                datasets: [{ data: pieSorted.map(i=>i[1].realisasi), backgroundColor: pieColors, borderWidth: 1 }] 
             },
             options: { 
                 responsive: true, maintainAspectRatio: false, 
                 plugins: { 
-                    legend: { position: 'right', labels: { boxWidth: 12, font: {size: 11} } },
+                    legend: { display: false },
                     datalabels: {
                         color: '#fff',
                         font: { weight: 'bold', size: 10 },
@@ -662,6 +706,7 @@
             }
         });
     }
+
 
     function renderTujuanList(tujuanMap) {
         const sorted = Object.entries(tujuanMap).sort((a,b) => b[1].anggaran - a[1].anggaran);
