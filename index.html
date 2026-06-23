@@ -30,6 +30,12 @@
         /* Quarter Buttons */
         .btn-q { transition: all 0.2s; }
         .btn-q.active { background-color: #2563eb; color: white; border-color: #2563eb; }
+
+        /* Custom scrollbar for table */
+        .custom-scroll::-webkit-scrollbar { width: 6px; height: 6px; }
+        .custom-scroll::-webkit-scrollbar-track { background: #f1f1f1; }
+        .custom-scroll::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 4px; }
+        .custom-scroll::-webkit-scrollbar-thumb:hover { background: #94a3b8; }
     </style>
 </head>
 <body class="text-gray-800 relative">
@@ -118,7 +124,6 @@
         <h2 class="text-xl font-bold text-slate-100 mb-6 border-b border-slate-700 pb-2" id="infoUnitTerpilih">Seluruh Unit Kerja</h2>
         
         <div class="grid grid-cols-1 md:grid-cols-3 gap-6 items-center">
-            <!-- Info Anggaran & Realisasi -->
             <div class="col-span-1 border-b md:border-b-0 md:border-r border-slate-700 pb-4 md:pb-0 pr-0 md:pr-4 flex flex-col gap-4">
                 <div>
                     <h3 class="text-slate-400 text-xs font-bold uppercase tracking-wider mb-1">Total Anggaran (Pagu)</h3>
@@ -130,7 +135,6 @@
                 </div>
             </div>
 
-            <!-- Sisa Anggaran & Bar Serapan -->
             <div class="col-span-1 border-b md:border-b-0 md:border-r border-slate-700 pb-4 md:pb-0 pr-0 md:pr-4 flex flex-col justify-center">
                 <h3 class="text-slate-400 text-xs font-bold uppercase tracking-wider mb-1">Sisa Anggaran (Belum Terserap)</h3>
                 <p class="text-3xl font-bold text-emerald-400 mb-4" id="valSisaAnggaran">Rp 0</p>
@@ -145,7 +149,6 @@
                 </div>
             </div>
 
-            <!-- Donut Visual Serapan -->
             <div class="col-span-1 flex flex-col items-center justify-center">
                 <p class="text-[11px] text-slate-400 font-bold uppercase mb-2">Tingkat Serapan (%)</p>
                 <div class="w-28 h-28 relative">
@@ -188,6 +191,28 @@
         </div>
     </div>
 
+    <!-- Drill-down Table -->
+    <div class="bg-white p-6 rounded-lg shadow-sm mb-6">
+        <h2 class="text-lg font-bold mb-1">Rincian Realisasi (Unit Kerja ➔ Tujuan ➔ Akun)</h2>
+        <p class="text-xs text-gray-500 mb-4">Klik pada baris yang memiliki tanda panah (▶) untuk melihat rincian di bawahnya.</p>
+        <div class="overflow-x-auto overflow-y-auto max-h-[600px] border border-gray-200 rounded custom-scroll relative">
+            <table class="w-full text-sm text-left text-gray-600 whitespace-nowrap">
+                <thead class="text-xs text-gray-700 uppercase bg-gray-100 sticky top-0 z-10 shadow-sm">
+                    <tr>
+                        <th scope="col" class="px-6 py-3 min-w-[300px]">Uraian</th>
+                        <th scope="col" class="px-6 py-3 text-right">Anggaran</th>
+                        <th scope="col" class="px-6 py-3 text-right">Realisasi</th>
+                        <th scope="col" class="px-6 py-3 text-right">Sisa Anggaran</th>
+                        <th scope="col" class="px-6 py-3 min-w-[150px] text-center">% Serapan</th>
+                    </tr>
+                </thead>
+                <tbody id="drilldownTbody">
+                    <!-- Rows akan diisi via JS -->
+                </tbody>
+            </table>
+        </div>
+    </div>
+
 </div>
 
 <script>
@@ -219,6 +244,7 @@
     };
 
     let chartDonutUtama, chartBarLine, chartPieAkun, chartPieSumberDana;
+    let toggleState = {}; // Untuk menyimpan status open/close drilldown table
 
     // ===== LOAD DATA =====
     document.addEventListener("DOMContentLoaded", () => {
@@ -331,6 +357,28 @@
         return inQ;
     }
 
+    // ===== TOGGLE ROW (DRILL-DOWN TABLE) =====
+    window.toggleRow = function(parentId, btnId) {
+        toggleState[parentId] = !toggleState[parentId];
+        
+        const btn = document.getElementById(btnId);
+        if (btn) btn.innerText = toggleState[parentId] ? '▼' : '▶';
+
+        const children = document.querySelectorAll('.child-of-' + parentId);
+        children.forEach(child => {
+            if (toggleState[parentId]) {
+                child.classList.remove('hidden');
+            } else {
+                child.classList.add('hidden');
+                // Jika parent ditutup, tutup juga semua childnya secara otomatis
+                const childRowId = child.getAttribute('data-row-id');
+                if (childRowId && toggleState[childRowId]) {
+                    window.toggleRow(childRowId, 'btn-' + childRowId);
+                }
+            }
+        });
+    }
+
     // ===== PROSES DATA & RENDER =====
     function processData() {
         const fTahun  = document.getElementById('filterTahun').value;
@@ -341,10 +389,10 @@
         let totalAnggaran = 0, totalRealisasi = 0;
         let trenRealisasi = Array(12).fill(0);
         
-        // Maps untuk grafik (menyimpan objek {anggaran, realisasi})
+        // Maps untuk grafik & tabel
         let akunMap = {}, sumberMap = {}, tujuanMap = {};
+        let drillData = {}; // Objek hierarki tabel
         
-        // Initialize lbl lookup
         const lblAkun = {
             '51': '51 - Belanja Pegawai',
             '52': '52 - Belanja Barang/Jasa',
@@ -364,19 +412,32 @@
             const anggaran = toNum(row[A.JUMLAH]);
             totalAnggaran += anggaran;
 
-            // Group Anggaran
+            // Variabel Label
+            const uName = (row[A.UNIT]||'Tidak Terdefinisi').trim();
+            const tjName = (row[A.TUJUAN]||'Tidak Terdefinisi').trim();
             const d2 = (row[A.AKUN]||'').trim().substring(0,2);
             const akLabel = lblAkun[d2] || (d2 ? d2+' - Lainnya' : 'Tanpa Kode');
+            const sd = (row[A.SUMBER_DANA]||'Lainnya').trim();
+
+            // Group Anggaran untuk Grafik
             if(!akunMap[akLabel]) akunMap[akLabel] = { anggaran: 0, realisasi: 0 };
             akunMap[akLabel].anggaran += anggaran;
 
-            const sd = (row[A.SUMBER_DANA]||'Lainnya').trim();
             if(!sumberMap[sd]) sumberMap[sd] = { anggaran: 0, realisasi: 0 };
             sumberMap[sd].anggaran += anggaran;
 
-            const tj = (row[A.TUJUAN]||'Tidak Terdefinisi').trim();
-            if(!tujuanMap[tj]) tujuanMap[tj] = { anggaran: 0, realisasi: 0 };
-            tujuanMap[tj].anggaran += anggaran;
+            if(!tujuanMap[tjName]) tujuanMap[tjName] = { anggaran: 0, realisasi: 0 };
+            tujuanMap[tjName].anggaran += anggaran;
+
+            // Group Anggaran untuk Tabel Hierarkis
+            if(!drillData[uName]) drillData[uName] = { a:0, r:0, t: {} };
+            drillData[uName].a += anggaran;
+
+            if(!drillData[uName].t[tjName]) drillData[uName].t[tjName] = { a:0, r:0, ak: {} };
+            drillData[uName].t[tjName].a += anggaran;
+
+            if(!drillData[uName].t[tjName].ak[akLabel]) drillData[uName].t[tjName].ak[akLabel] = { a:0, r:0 };
+            drillData[uName].t[tjName].ak[akLabel].a += anggaran;
 
             // JOIN & Proses Realisasi
             const rkatId = (row[A.RKAT_ID]||'').trim();
@@ -394,11 +455,16 @@
             
             totalRealisasi += realBaris;
 
-            // Group Realisasi
+            // Group Realisasi untuk Grafik
             if(realBaris > 0) {
                 akunMap[akLabel].realisasi += realBaris;
                 sumberMap[sd].realisasi += realBaris;
-                tujuanMap[tj].realisasi += realBaris;
+                tujuanMap[tjName].realisasi += realBaris;
+
+                // Group Realisasi untuk Tabel Hierarkis
+                drillData[uName].r += realBaris;
+                drillData[uName].t[tjName].r += realBaris;
+                drillData[uName].t[tjName].ak[akLabel].r += realBaris;
             }
         }
 
@@ -424,12 +490,13 @@
         
         document.getElementById('subJudul').innerText = `${tL} | ${bL}`;
 
-        // Render Charts
+        // Render Charts & Table
         renderDonutUtama(persen);
         renderBarLineChart(trenRealisasi, totalAnggaran);
         renderAkunCharts(akunMap);
         renderPieSumberDanaChart(sumberMap, totalRealisasi);
         renderTujuanList(tujuanMap);
+        renderDrillDownTable(drillData);
 
         document.getElementById('loadingOverlay').style.display = 'none';
         document.getElementById('mainApp').classList.remove('opacity-0');
@@ -489,7 +556,6 @@
                 scales: {
                     y: { 
                         type: 'linear', position: 'left', beginAtZero: true, 
-                        // Miliar format
                         ticks: { callback: v => (v/1e9).toFixed(1) + ' M' } 
                     }
                 }
@@ -500,13 +566,11 @@
     function renderAkunCharts(akunMap) {
         if(chartPieAkun) chartPieAkun.destroy();
         
-        // Sorting 51-56
         const sortedEntries = Object.entries(akunMap).sort((a,b) => a[0].localeCompare(b[0]));
         const labels = sortedEntries.map(i=>i[0]);
         const dataRealisasi = sortedEntries.map(i=>i[1].realisasi);
         const colors = ['#3b82f6','#ef4444','#f59e0b','#10b981','#8b5cf6','#ec4899','#64748b'];
 
-        // 1. LIST AKUN KOMPARASI
         const el = document.getElementById('akunList');
         el.innerHTML = '';
         sortedEntries.forEach((item, index) => {
@@ -539,7 +603,6 @@
             </div>`;
         });
 
-        // 2. PIE CHART REALISASI
         let totalReal = dataRealisasi.reduce((a,b)=>a+b, 0);
         chartPieAkun = new Chart(document.getElementById('pieAkun'), {
             type: 'pie',
@@ -554,7 +617,7 @@
                         formatter: (val) => {
                             if(val === 0) return '';
                             let pct = totalReal > 0 ? (val / totalReal * 100).toFixed(0) : 0;
-                            if (pct < 3) return ''; // Hide label if too small
+                            if (pct < 3) return ''; 
                             return `${(val/1e9).toFixed(1)} M\n(${pct}%)`;
                         },
                         textAlign: 'center'
@@ -568,7 +631,6 @@
     function renderPieSumberDanaChart(sumberMap, totalRealisasi) {
         if(chartPieSumberDana) chartPieSumberDana.destroy();
         
-        // Hanya visualisasikan Realisasi > 0 (atau jika ingin lihat semua sumber dana, sort by realisasi)
         const sorted = Object.entries(sumberMap).filter(i=>i[1].realisasi > 0).sort((a,b) => b[1].realisasi - a[1].realisasi);
         if(!sorted.length) return;
 
@@ -602,7 +664,6 @@
     }
 
     function renderTujuanList(tujuanMap) {
-        // Sort by Total Anggaran
         const sorted = Object.entries(tujuanMap).sort((a,b) => b[1].anggaran - a[1].anggaran);
         const el = document.getElementById('tujuanList');
         el.innerHTML = '';
@@ -635,6 +696,113 @@
                 </div>
             </div>`;
         });
+    }
+
+    // ===== RENDER TABLE DRILL-DOWN =====
+    function renderDrillDownTable(data) {
+        let html = '';
+        toggleState = {}; // Reset state
+        
+        // Urutkan Unit berdasarkan nama
+        const unitEntries = Object.entries(data).sort((a,b) => a[0].localeCompare(b[0]));
+        let uIdx = 0;
+
+        for (const [uName, uData] of unitEntries) {
+            if (uData.a <= 0 && uData.r <= 0) continue;
+            uIdx++;
+            const uId = 'u' + uIdx;
+            const sisa = uData.a - uData.r;
+            const pct = uData.a > 0 ? (uData.r / uData.a * 100) : 0;
+            const hasTujuan = Object.keys(uData.t).length > 0;
+            const btnHtml = hasTujuan ? `<span id="btn-${uId}" class="inline-block w-4 text-center text-blue-600 mr-1 select-none">▶</span>` : `<span class="inline-block w-4 mr-1"></span>`;
+            const onClickHtml = hasTujuan ? `onclick="window.toggleRow('${uId}', 'btn-${uId}')"` : '';
+            
+            // Baris Unit Kerja
+            html += `
+            <tr class="border-b bg-white hover:bg-gray-50 cursor-pointer" ${onClickHtml}>
+                <td class="px-6 py-3 font-bold text-gray-900 flex items-center">
+                    ${btnHtml}
+                    <span class="truncate" title="${uName}">${uName}</span>
+                </td>
+                <td class="px-6 py-3 text-right font-bold text-gray-700">${formatRp(uData.a)}</td>
+                <td class="px-6 py-3 text-right font-bold text-gray-700">${formatRp(uData.r)}</td>
+                <td class="px-6 py-3 text-right font-bold ${sisa >= 0 ? 'text-emerald-600' : 'text-rose-600'}">${formatRp(sisa)}</td>
+                <td class="px-6 py-3">
+                    <div class="flex items-center gap-2">
+                        <div class="w-full bg-gray-200 rounded-full h-2">
+                            <div class="bg-blue-600 h-2 rounded-full" style="width:${Math.min(pct,100)}%"></div>
+                        </div>
+                        <span class="font-bold w-12 text-right">${pct.toFixed(1)}%</span>
+                    </div>
+                </td>
+            </tr>
+            `;
+
+            // Sort Tujuan
+            let tIdx = 0;
+            const tjEntries = Object.entries(uData.t).sort((a,b) => a[0].localeCompare(b[0]));
+            for (const [tName, tData] of tjEntries) {
+                if (tData.a <= 0 && tData.r <= 0) continue;
+                tIdx++;
+                const tId = uId + '_t' + tIdx;
+                const tsisa = tData.a - tData.r;
+                const tpct = tData.a > 0 ? (tData.r / tData.a * 100) : 0;
+                const hasAkun = Object.keys(tData.ak).length > 0;
+                const tBtnHtml = hasAkun ? `<span id="btn-${tId}" class="inline-block w-4 text-center text-rose-500 mr-1 select-none">▶</span>` : `<span class="inline-block w-4 mr-1"></span>`;
+                const tOnClickHtml = hasAkun ? `onclick="window.toggleRow('${tId}', 'btn-${tId}')"` : '';
+                
+                // Baris Tujuan (Disembunyikan secara default)
+                html += `
+                <tr class="border-b bg-blue-50/30 hidden child-of-${uId} hover:bg-blue-50 cursor-pointer" data-row-id="${tId}" ${tOnClickHtml}>
+                    <td class="px-6 py-2 font-semibold text-gray-700 flex items-center pl-10">
+                        ${tBtnHtml}
+                        <span class="truncate whitespace-normal leading-tight" title="${tName}">${tName}</span>
+                    </td>
+                    <td class="px-6 py-2 text-right">${formatRp(tData.a)}</td>
+                    <td class="px-6 py-2 text-right">${formatRp(tData.r)}</td>
+                    <td class="px-6 py-2 text-right ${tsisa >= 0 ? 'text-emerald-600' : 'text-rose-600'}">${formatRp(tsisa)}</td>
+                    <td class="px-6 py-2">
+                        <div class="flex items-center gap-2">
+                            <div class="w-full bg-gray-200 rounded-full h-1.5">
+                                <div class="bg-rose-500 h-1.5 rounded-full" style="width:${Math.min(tpct,100)}%"></div>
+                            </div>
+                            <span class="font-semibold w-12 text-right">${tpct.toFixed(1)}%</span>
+                        </div>
+                    </td>
+                </tr>
+                `;
+
+                // Sort Akun
+                const akEntries = Object.entries(tData.ak).sort((a,b) => a[0].localeCompare(b[0]));
+                for (const [akName, akData] of akEntries) {
+                    if (akData.a <= 0 && akData.r <= 0) continue;
+                    const aksisa = akData.a - akData.r;
+                    const akpct = akData.a > 0 ? (akData.r / akData.a * 100) : 0;
+                    
+                    // Baris Akun (Disembunyikan secara default)
+                    html += `
+                    <tr class="border-b bg-white hidden child-of-${tId} hover:bg-gray-50">
+                        <td class="px-6 py-2 text-gray-600 flex items-center pl-16">
+                            <span class="inline-block w-4 text-center text-gray-400 mr-1 select-none">•</span>
+                            <span class="truncate whitespace-normal leading-tight" title="${akName}">${akName}</span>
+                        </td>
+                        <td class="px-6 py-2 text-right text-xs">${formatRp(akData.a)}</td>
+                        <td class="px-6 py-2 text-right text-xs">${formatRp(akData.r)}</td>
+                        <td class="px-6 py-2 text-right text-xs ${aksisa >= 0 ? 'text-emerald-600' : 'text-rose-600'}">${formatRp(aksisa)}</td>
+                        <td class="px-6 py-2 text-xs">
+                            <div class="flex items-center gap-2">
+                                <div class="w-full bg-gray-200 rounded-full h-1">
+                                    <div class="bg-emerald-500 h-1 rounded-full" style="width:${Math.min(akpct,100)}%"></div>
+                                </div>
+                                <span class="w-12 text-right">${akpct.toFixed(1)}%</span>
+                            </div>
+                        </td>
+                    </tr>
+                    `;
+                }
+            }
+        }
+        document.getElementById('drilldownTbody').innerHTML = html;
     }
 
     function toggleDebug() { document.getElementById('debugPanel').classList.toggle('hidden'); }
